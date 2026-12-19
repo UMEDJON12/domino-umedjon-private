@@ -59,7 +59,7 @@ jobs:
         id: verify
         run: |
           set -euo pipefail
-          APK_PATH=$(find . -maxdepth 2 -name "*.apk" | head -n 1)
+          APK_PATH=$(find . -maxdepth 1 -name "*.apk" | head -n 1)
           if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
             echo "ERROR: Release APK not found" >&2
             exit 1
