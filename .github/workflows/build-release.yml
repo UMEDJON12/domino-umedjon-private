@@ -48,6 +48,8 @@ jobs:
       - name: Build signed release APK
         env:
           DOMINO_KEYSTORE_PASS: ${{ secrets.DOMINO_KEYSTORE_PASS }}
+          STORE_PASS: ${{ secrets.DOMINO_KEYSTORE_PASS }}
+          KEY_PASS: ${{ secrets.DOMINO_KEYSTORE_PASS }}
         run: |
           set -euo pipefail
           chmod +x build-release-local.sh
