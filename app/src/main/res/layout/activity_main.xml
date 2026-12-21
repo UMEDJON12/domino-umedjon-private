@@ -93,7 +93,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
             android:gravity="center"
-            android:text="Вы 0(7) • И1 0(7) • Базар: 14"
+            android:text="Вы 0(7) • Игрок 1 0(7) • Базар: 14"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -158,7 +158,7 @@
         android:layout_height="44dp"
         android:layout_marginBottom="6dp"
         android:background="#FFC107"
-        android:text="Двойной ход"
+        android:text="Ход дублями"
         android:textAllCaps="false"
         android:textColor="#111111"
         android:textSize="14sp"

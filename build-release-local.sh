@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Локальный скрипт сборки и подписи release APK для «Домино UMEDJON» v1.5.2
+# Локальный скрипт сборки и подписи release APK для «Домино UMEDJON» v1.6.0
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
@@ -19,7 +19,7 @@ KEY_ALIAS="domino_umedjon"
 KEY_PASS="${KEY_PASS:-}"
 
 BUILD_DIR="${PROJECT_DIR}/build_local"
-OUT_APK="${PROJECT_DIR}/Domino-UMEDJON-1.5.2-release.apk"
+OUT_APK="${PROJECT_DIR}/Domino-UMEDJON-1.6.0-release.apk"
 
 for tool in "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER" "$PLATFORM_JAR"; do
     if [ ! -e "$tool" ]; then
@@ -39,8 +39,8 @@ mkdir -p "$BUILD_DIR/res_compiled" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD
     --java "$BUILD_DIR/gen" \
     --min-sdk-version 21 \
     --target-sdk-version 34 \
-    --version-code 9 \
-    --version-name "1.5.2" \
+    --version-code 10 \
+    --version-name "1.6.0" \
     -o "$BUILD_DIR/unaligned.apk" \
     "$BUILD_DIR/res_compiled/resources.zip"
 

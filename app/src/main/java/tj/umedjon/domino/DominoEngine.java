@@ -6,12 +6,12 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Игровой движок «Домино UMEDJON» v1.5.2 (28 костяшек, 0–6).
+ * Игровой движок «Домино UMEDJON» v1.6.0 (28 костяшек, 0–6).
  * Поддерживает:
  * - Режим «Плюс от каждого дубля» (каждый незакрытый дубль открывает +2 новые ветки, итого 3 выхода от дубля);
  * - Режим «4 стороны (только от первого дубля)» и классический «2 стороны»;
  * - 2, 3 или 4 игрока («Вы», «Игрок 1–3») с выбыванием проигравших;
- * - Закрытие ветки дублем («Чапана»), двойной ход дублями, спецправила «Козла» (0–0 и 6–6).
+ * - Закрытие ветки дублем («Чапана»), ход несколькими дублями, спецправила «Козла» (0–0 и 6–6).
  */
 public class DominoEngine {
     public static final int PLAYER_HUMAN = 0;
@@ -112,19 +112,7 @@ public class DominoEngine {
         }
     }
 
-    public static class DoubleCombo {
-        public final Tile tile1;
-        public final int branch1;
-        public final Tile tile2;
-        public final int branch2;
-
-        public DoubleCombo(Tile tile1, int branch1, Tile tile2, int branch2) {
-            this.tile1 = tile1;
-            this.branch1 = branch1;
-            this.tile2 = tile2;
-            this.branch2 = branch2;
-        }
-    }
+    public static final int MAX_DOUBLES = 6;
 
     private final Random random = new Random();
     @SuppressWarnings("unchecked")
@@ -201,9 +189,28 @@ public class DominoEngine {
         return "Игрок " + idx;
     }
 
-    public String getPlayerShortName(int idx) {
-        if (idx == PLAYER_HUMAN) return "Вы";
-        return "И" + idx;
+    static String tileCount(int n) {
+        int last = n % 10;
+        if (n % 100 >= 11 && n % 100 <= 14) return n + " костяшек";
+        if (last == 1) return n + " костяшка";
+        return n + (last >= 2 && last <= 4 ? " костяшки" : " костяшек");
+    }
+
+    public String describeScores() {
+        StringBuilder text = new StringBuilder();
+        for (int p = 0; p < playerCount; p++) {
+            text.append(getPlayerName(p)).append(" — ");
+            if (isEliminated(p)) {
+                text.append(p == PLAYER_HUMAN ? "выбыли. " : "выбыл. ");
+            } else {
+                text.append(tileCount(getHandCount(p))).append(". Штрафные очки: ")
+                        .append(getPenaltyScore(p)).append(". ");
+            }
+        }
+        if (getBoneyardCount() > 0 || getActivePlayerCount() < 4) {
+            text.append("Базар — ").append(tileCount(getBoneyardCount())).append(".");
+        }
+        return text.toString().trim();
     }
 
     public void startNewMatch() {
@@ -441,59 +448,20 @@ public class DominoEngine {
         return res;
     }
 
-    public List<DoubleCombo> getAllDoubleCombos(int playerIdx) {
-        List<DoubleCombo> result = new ArrayList<>();
-        if (centerTile == null) return result;
-        List<Tile> doubles = new ArrayList<>();
+    public List<MoveChoice> playableDoubles(int playerIdx) {
+        List<MoveChoice> moves = new ArrayList<>();
+        if (centerTile == null) return moves;
+        // Each double has a unique value. Equal ends are interchangeable.
         for (Tile t : hands[playerIdx]) {
-            if (t.isDouble()) doubles.add(t);
-        }
-        for (int i = 0; i < doubles.size(); i++) {
-            Tile d1 = doubles.get(i);
-            List<Integer> b1List = getValidBranchesForTile(d1);
-            if (b1List.isEmpty()) continue;
-            for (int j = i + 1; j < doubles.size(); j++) {
-                Tile d2 = doubles.get(j);
-                List<Integer> b2List = getValidBranchesForTile(d2);
-                boolean added = false;
-                for (int b1 : b1List) {
-                    for (int b2 : b2List) {
-                        if (b1 != b2) {
-                            result.add(new DoubleCombo(d1, b1, d2, b2));
-                            added = true;
-                            break;
-                        }
-                    }
-                    if (added) break;
+            if (!t.isDouble()) continue;
+            for (int i = 0; i < branches.size(); i++) {
+                if (canPlayOnBranch(t, i)) {
+                    moves.add(new MoveChoice(t, i, false));
+                    break;
                 }
             }
         }
-        return result;
-    }
-
-    public List<DoubleCombo> getDoubleCombosWith(int playerIdx, Tile firstDouble) {
-        List<DoubleCombo> combos = new ArrayList<>();
-        if (centerTile == null || !firstDouble.isDouble()) return combos;
-
-        List<Integer> b1List = getValidBranchesForTile(firstDouble);
-        if (b1List.isEmpty()) return combos;
-
-        for (Tile other : hands[playerIdx]) {
-            if (other == firstDouble || !other.isDouble()) continue;
-            List<Integer> b2List = getValidBranchesForTile(other);
-            boolean added = false;
-            for (int b1 : b1List) {
-                for (int b2 : b2List) {
-                    if (b1 != b2) {
-                        combos.add(new DoubleCombo(firstDouble, b1, other, b2));
-                        added = true;
-                        break;
-                    }
-                }
-                if (added) break;
-            }
-        }
-        return combos;
+        return moves;
     }
 
     private void spawnTwoBranchesForDouble(int val) {
@@ -510,62 +478,51 @@ public class DominoEngine {
         lastSpawnedCount += 2;
     }
 
-    public boolean playTwoDoubles(int playerIdx, DoubleCombo combo) {
-        return playTwoDoubles(playerIdx, combo, false, false);
+    public boolean playDoubles(int playerIdx, List<MoveChoice> moves) {
+        if (roundState != ROUND_PLAYING || currentTurn != playerIdx || centerTile == null
+                || moves.size() < 2 || moves.size() > MAX_DOUBLES) return false;
+        List<Tile> hand = hands[playerIdx];
+        // Validate the entire selection before changing the board or the hand.
+        boolean[] used = new boolean[branches.size()];
+        Tile finish = moves.get(moves.size() - 1).tile;
+        for (MoveChoice move : moves) {
+            Tile t = move.tile;
+            if (!hand.contains(t) || !t.isDouble() || !canPlayOnBranch(t, move.branchIndex)
+                    || used[move.branchIndex] || (move.closeBranch && !allowDoubleClose)) return false;
+            used[move.branchIndex] = true;
+            if (t.isDoubleZero() || (t.isDoubleSix() && !finish.isDoubleZero())) finish = t;
+        }
+        lastSpawnedCount = 0;
+        for (MoveChoice move : moves) {
+            placeOnBranch(move.tile, move.branchIndex, move.closeBranch);
+            hand.remove(move.tile);
+        }
+        completeMove(playerIdx, finish);
+        return true;
     }
 
-    public boolean playTwoDoubles(int playerIdx, DoubleCombo combo, boolean closeFirst, boolean closeSecond) {
-        if (roundState != ROUND_PLAYING || currentTurn != playerIdx || centerTile == null) return false;
-        List<Tile> hand = hands[playerIdx];
-        if (!hand.contains(combo.tile1) || !hand.contains(combo.tile2)) return false;
-        if (combo.branch1 == combo.branch2) return false;
-        if (!canPlayOnBranch(combo.tile1, combo.branch1) || !canPlayOnBranch(combo.tile2, combo.branch2)) return false;
+    private void placeOnBranch(Tile tile, int branchIndex, boolean closeBranch) {
+        Branch b = branches.get(branchIndex);
+        int need = b.openValue;
+        int other = (tile.a == need) ? tile.b : tile.a;
+        boolean doClose = closeBranch && allowDoubleClose && tile.isDouble();
 
-        lastSpawnedCount = 0;
-        boolean doClose1 = closeFirst && allowDoubleClose && combo.tile1.isDouble();
-        boolean doClose2 = closeSecond && allowDoubleClose && combo.tile2.isDouble();
-
-        Branch b1 = branches.get(combo.branch1);
-        b1.tiles.add(new PlacedTile(combo.tile1.a, combo.tile1.b, doClose1));
-        if (doClose1) {
-            b1.closed = true;
-            b1.openValue = -1;
+        b.tiles.add(new PlacedTile(need, other, doClose));
+        if (doClose) {
+            b.closed = true;
+            b.openValue = -1;
         } else {
-            b1.openValue = combo.tile1.b;
-            if (dirMode == DIR_MODE_ALL_DOUBLES_PLUS || (dirMode == DIR_MODE_FOUR_FIRST && !spinnerActivated)) {
-                spawnTwoBranchesForDouble(combo.tile1.a);
+            b.openValue = other;
+            if (tile.isDouble()) {
+                if (dirMode == DIR_MODE_ALL_DOUBLES_PLUS) {
+                    // Каждый незакрытый дубль работает как «плюс» (+2 новые ветки)
+                    spawnTwoBranchesForDouble(tile.a);
+                } else if (dirMode == DIR_MODE_FOUR_FIRST && !spinnerActivated) {
+                    spawnTwoBranchesForDouble(tile.a);
+                }
             }
         }
-
-        Branch b2 = branches.get(combo.branch2);
-        b2.tiles.add(new PlacedTile(combo.tile2.a, combo.tile2.b, doClose2));
-        if (doClose2) {
-            b2.closed = true;
-            b2.openValue = -1;
-        } else {
-            b2.openValue = combo.tile2.b;
-            if (dirMode == DIR_MODE_ALL_DOUBLES_PLUS || (dirMode == DIR_MODE_FOUR_FIRST && !spinnerActivated)) {
-                spawnTwoBranchesForDouble(combo.tile2.a);
-            }
-        }
-
-        hand.remove(combo.tile1);
-        hand.remove(combo.tile2);
-        lastPlayedBranchIndex = combo.branch2;
-        consecutivePasses = 0;
-
-        if (hand.isEmpty()) {
-            Tile winningTile = (combo.tile1.isDoubleZero() || combo.tile2.isDoubleZero())
-                    ? new Tile(0, 0)
-                    : ((combo.tile1.isDoubleSix() || combo.tile2.isDoubleSix()) ? new Tile(6, 6) : combo.tile2);
-            finishRoundByDomino(playerIdx, winningTile);
-        } else if (getOpenBranchCount() == 0) {
-            finishedByAllClosed = true;
-            finishRoundByFish();
-        } else {
-            currentTurn = nextActivePlayer(playerIdx);
-        }
-        return true;
+        lastPlayedBranchIndex = branchIndex;
     }
 
     public boolean playTile(int playerIdx, Tile tile, int branchIndex, boolean closeBranch) {
@@ -587,33 +544,18 @@ public class DominoEngine {
         } else {
             if (!canPlayOnBranch(tile, branchIndex)) return false;
 
-            Branch b = branches.get(branchIndex);
-            int need = b.openValue;
-            int other = (tile.a == need) ? tile.b : tile.a;
-            boolean doClose = closeBranch && allowDoubleClose && tile.isDouble();
-
-            b.tiles.add(new PlacedTile(need, other, doClose));
-            if (doClose) {
-                b.closed = true;
-                b.openValue = -1;
-            } else {
-                b.openValue = other;
-                if (tile.isDouble()) {
-                    if (dirMode == DIR_MODE_ALL_DOUBLES_PLUS) {
-                        // Каждый незакрытый дубль работает как «плюс» (+2 новые ветки)
-                        spawnTwoBranchesForDouble(tile.a);
-                    } else if (dirMode == DIR_MODE_FOUR_FIRST && !spinnerActivated) {
-                        spawnTwoBranchesForDouble(tile.a);
-                    }
-                }
-            }
-            lastPlayedBranchIndex = branchIndex;
+            placeOnBranch(tile, branchIndex, closeBranch);
         }
 
         hand.remove(tile);
+        completeMove(playerIdx, tile);
+        return true;
+    }
+
+    private void completeMove(int playerIdx, Tile tile) {
         consecutivePasses = 0;
 
-        if (hand.isEmpty()) {
+        if (hands[playerIdx].isEmpty()) {
             finishRoundByDomino(playerIdx, tile);
         } else if (getOpenBranchCount() == 0) {
             finishedByAllClosed = true;
@@ -621,7 +563,6 @@ public class DominoEngine {
         } else {
             currentTurn = nextActivePlayer(playerIdx);
         }
-        return true;
     }
 
     public Tile drawFromBoneyard(int playerIdx) {
@@ -763,17 +704,6 @@ public class DominoEngine {
             sum += t.pipSum();
         }
         return sum;
-    }
-
-    public DoubleCombo chooseAiDoubleCombo(int playerIdx) {
-        if (centerTile == null) return null;
-        for (Tile t : hands[playerIdx]) {
-            if (t.isDouble()) {
-                List<DoubleCombo> combos = getDoubleCombosWith(playerIdx, t);
-                if (!combos.isEmpty()) return combos.get(0);
-            }
-        }
-        return null;
     }
 
     public MoveChoice chooseAiMove(int playerIdx, int difficulty) {

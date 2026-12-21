@@ -23,8 +23,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Главный экран игры «Домино UMEDJON» v1.5.2.
- * Новое в v1.5.2:
+ * Главный экран игры «Домино UMEDJON» v1.6.0.
+ * Правила игры:
  * - Режим «Плюс от каждого дубля»: каждый незакрытый дубль (3–3, 5–5 и т. д.)
  *   открывает ещё 2 новые ветки (всего 3 открытых выхода от дубля);
  * - Умная компактная озвучка открытых концов для TalkBack / Jieshuo+ (с группировкой
@@ -372,11 +372,9 @@ public class MainActivity extends Activity {
         }
 
         boolean canCloseOption = allowDoubleClose && tile.isDouble();
-        List<DominoEngine.DoubleCombo> doubleCombos = tile.isDouble()
-                ? engine.getDoubleCombosWith(DominoEngine.PLAYER_HUMAN, tile)
-                : new ArrayList<>();
+        boolean canCombine = tile.isDouble() && engine.playableDoubles(DominoEngine.PLAYER_HUMAN).size() >= 2;
 
-        if (uniqueValBranches.size() == 1 && !canCloseOption && doubleCombos.isEmpty()) {
+        if (uniqueValBranches.size() == 1 && !canCloseOption && !canCombine) {
             performHumanPlay(tile, uniqueValBranches.get(0), false);
             return;
         }
@@ -384,18 +382,11 @@ public class MainActivity extends Activity {
         final List<String> labels = new ArrayList<>();
         final List<Integer> optionBranches = new ArrayList<>();
         final List<Boolean> optionClose = new ArrayList<>();
-        final List<DominoEngine.DoubleCombo> optionCombo = new ArrayList<>();
 
-        for (DominoEngine.DoubleCombo combo : doubleCombos) {
-            DominoEngine.Branch b1 = engine.getBranch(combo.branch1);
-            DominoEngine.Branch b2 = engine.getBranch(combo.branch2);
-            labels.add("Двойной ход сразу: " + combo.tile1.a + "–" + combo.tile1.b
-                    + " (на " + b1.openValue + ") + "
-                    + combo.tile2.a + "–" + combo.tile2.b
-                    + " (на " + b2.openValue + ")");
+        if (canCombine) {
+            labels.add("Выбрать несколько дублей");
             optionBranches.add(-1);
             optionClose.add(false);
-            optionCombo.add(combo);
         }
 
         for (int bIdx : uniqueValBranches) {
@@ -412,22 +403,19 @@ public class MainActivity extends Activity {
             }
             optionBranches.add(bIdx);
             optionClose.add(false);
-            optionCombo.add(null);
 
             if (canCloseOption) {
                 labels.add("Закрыть ветку на " + need + " (" + b.name + ") — перевёрнутым");
                 optionBranches.add(bIdx);
                 optionClose.add(true);
-                optionCombo.add(null);
             }
         }
 
         new AlertDialog.Builder(this)
                 .setTitle("Куда положить " + tile.toSpokenName() + "?")
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                    DominoEngine.DoubleCombo combo = optionCombo.get(which);
-                    if (combo != null) {
-                        promptDoubleComboOptions(combo);
+                    if (optionBranches.get(which) == -1) {
+                        onDoubleComboButtonClicked();
                     } else {
                         performHumanPlay(tile, optionBranches.get(which), optionClose.get(which));
                     }
@@ -440,61 +428,77 @@ public class MainActivity extends Activity {
         if (aiBusy || engine.getRoundState() != DominoEngine.ROUND_PLAYING) return;
         if (engine.getCurrentTurn() != DominoEngine.PLAYER_HUMAN) return;
 
-        List<DominoEngine.DoubleCombo> combos = engine.getAllDoubleCombos(DominoEngine.PLAYER_HUMAN);
-        if (combos.isEmpty()) {
-            btnDoubleCombo.setVisibility(View.GONE);
+        List<DominoEngine.MoveChoice> moves = engine.playableDoubles(DominoEngine.PLAYER_HUMAN);
+        if (moves.size() < 2) return;
+        if (moves.size() == 2) {
+            promptClosures(moves);
             return;
         }
-        if (combos.size() == 1) {
-            promptDoubleComboOptions(combos.get(0));
-            return;
-        }
-        String[] labels = new String[combos.size()];
-        for (int i = 0; i < combos.size(); i++) {
-            DominoEngine.DoubleCombo c = combos.get(i);
-            labels[i] = c.tile1.a + "–" + c.tile1.b + " + " + c.tile2.a + "–" + c.tile2.b;
-        }
+        boolean[] checked = new boolean[moves.size()];
+        java.util.Arrays.fill(checked, 0, Math.min(moves.size(), DominoEngine.MAX_DOUBLES), true);
         new AlertDialog.Builder(this)
-                .setTitle("Выберите двойной ход")
-                .setItems(labels, (d, which) -> promptDoubleComboOptions(combos.get(which)))
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    private void promptDoubleComboOptions(final DominoEngine.DoubleCombo combo) {
-        if (!allowDoubleClose) {
-            performHumanDoubleCombo(combo, false, false);
-            return;
-        }
-        String t1 = combo.tile1.a + "–" + combo.tile1.b;
-        String t2 = combo.tile2.a + "–" + combo.tile2.b;
-        String[] options = {
-                "Оба открыто: " + t1 + " и " + t2,
-                t1 + " закрыть + " + t2 + " открыто",
-                t1 + " открыто + " + t2 + " закрыть",
-                "Оба закрыть: " + t1 + " и " + t2
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Двойной ход: " + t1 + " и " + t2)
-                .setItems(options, (d, which) -> {
-                    boolean c1 = (which == 1 || which == 3);
-                    boolean c2 = (which == 2 || which == 3);
-                    performHumanDoubleCombo(combo, c1, c2);
+                .setTitle("Выберите от 2 до " + Math.min(moves.size(), DominoEngine.MAX_DOUBLES) + " дублей")
+                .setMultiChoiceItems(doubleLabels(moves), checked, (dialog, index, value) -> {
+                    checked[index] = value;
+                    int count = 0;
+                    for (boolean selected : checked) if (selected) count++;
+                    ((AlertDialog) dialog).getButton(AlertDialog.BUTTON_POSITIVE)
+                            .setEnabled(count >= 2 && count <= DominoEngine.MAX_DOUBLES);
+                })
+                .setPositiveButton(allowDoubleClose ? "Далее" : "Сыграть", (dialog, which) -> {
+                    List<DominoEngine.MoveChoice> selected = new ArrayList<>();
+                    for (int i = 0; i < checked.length; i++) if (checked[i]) selected.add(moves.get(i));
+                    promptClosures(selected);
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
     }
 
-    private void performHumanDoubleCombo(DominoEngine.DoubleCombo combo, boolean close1, boolean close2) {
-        if (!engine.playTwoDoubles(DominoEngine.PLAYER_HUMAN, combo, close1, close2)) return;
+    private String[] doubleLabels(List<DominoEngine.MoveChoice> moves) {
+        String[] labels = new String[moves.size()];
+        for (int i = 0; i < moves.size(); i++) labels[i] = moves.get(i).tile.toSpokenName();
+        return labels;
+    }
+
+    private void promptClosures(List<DominoEngine.MoveChoice> moves) {
+        if (!allowDoubleClose) {
+            performHumanDoubleCombo(moves);
+            return;
+        }
+        boolean[] closed = new boolean[moves.size()];
+        new AlertDialog.Builder(this)
+                .setTitle("Отметьте дубли для закрытия веток")
+                .setMultiChoiceItems(doubleLabels(moves), closed, (d, i, value) -> closed[i] = value)
+                .setPositiveButton("Сыграть", (dialog, which) -> {
+                    List<DominoEngine.MoveChoice> choices = new ArrayList<>();
+                    for (int i = 0; i < moves.size(); i++) {
+                        DominoEngine.MoveChoice m = moves.get(i);
+                        choices.add(new DominoEngine.MoveChoice(m.tile, m.branchIndex, closed[i]));
+                    }
+                    performHumanDoubleCombo(choices);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private String describeDoubles(List<DominoEngine.MoveChoice> moves) {
+        StringBuilder text = new StringBuilder();
+        for (DominoEngine.MoveChoice m : moves) {
+            if (text.length() > 0) text.append(", ");
+            text.append(m.tile.toSpokenName());
+            if (m.closeBranch) text.append(" (ветка закрыта)");
+        }
+        return text.toString();
+    }
+
+    private void performHumanDoubleCombo(List<DominoEngine.MoveChoice> moves) {
+        if (!engine.playDoubles(DominoEngine.PLAYER_HUMAN, moves)) return;
         sound.playDoubleCombo();
         refreshAllUI();
 
-        String s1 = combo.tile1.toSpokenName() + (close1 ? " (закрыто)" : "");
-        String s2 = combo.tile2.toSpokenName() + (close2 ? " (закрыто)" : "");
         String plusMsg = (engine.getLastSpawnedCount() > 0)
                 ? (" Открыто новых веток: " + engine.getLastSpawnedCount() + ".") : "";
-        String spoken = "Двойной ход! Вы поставили " + s1 + " и " + s2 + "."
+        String spoken = "Вы поставили " + describeDoubles(moves) + "."
                 + plusMsg + " " + describeOpenEndsSpoken();
 
         if (engine.getRoundState() != DominoEngine.ROUND_PLAYING) {
@@ -596,12 +600,14 @@ public class MainActivity extends Activity {
 
             String botName = engine.getPlayerName(botIdx);
 
-            DominoEngine.DoubleCombo combo = engine.chooseAiDoubleCombo(botIdx);
-            if (combo != null && engine.playTwoDoubles(botIdx, combo)) {
+            List<DominoEngine.MoveChoice> doubles = engine.playableDoubles(botIdx);
+            if (doubles.size() > DominoEngine.MAX_DOUBLES) {
+                doubles = doubles.subList(0, DominoEngine.MAX_DOUBLES);
+            }
+            if (doubles.size() >= 2 && engine.playDoubles(botIdx, doubles)) {
                 sound.playDoubleCombo();
                 refreshAllUI();
-                String msg = botName + " сделал двойной ход: " + combo.tile1.toSpokenName()
-                        + " и " + combo.tile2.toSpokenName() + ". " + describeOpenEndsSpoken();
+                String msg = botName + " поставил " + describeDoubles(doubles) + ". " + describeOpenEndsSpoken();
                 finishBotAction(msg);
                 return;
             }
@@ -665,8 +671,8 @@ public class MainActivity extends Activity {
                             : " Ваш ход, нажмите Пас.";
                 } else {
                     msg += " Ваш ход.";
-                    if (!engine.getAllDoubleCombos(DominoEngine.PLAYER_HUMAN).isEmpty()) {
-                        msg += " Доступен двойной ход дублями!";
+                    if (engine.playableDoubles(DominoEngine.PLAYER_HUMAN).size() >= 2) {
+                        msg += " Можно сыграть несколько дублей!";
                     }
                 }
             }
@@ -963,12 +969,12 @@ public class MainActivity extends Activity {
     }
 
     private void showRulesDialog() {
-        String text = "Правила «Домино UMEDJON» v1.5.2:\n\n"
+        String text = "Правила «Домино UMEDJON» v1.6.0:\n\n"
                 + "• Режим «Плюс от каждого дубля»: каждый незакрытый дубль (6–6, 5–5, 3–3 и т. д.) открывает +2 новые боковые ветки (всего 3 выхода от дубля). Также в Настройках доступны 4 стороны и классические 2 стороны.\n"
-                + "• Когда на руках есть 2 подходящих дубля, над костяшками появляется жёлтая кнопка «Двойной ход» для постановки обоих дублей в одно нажатие.\n"
+                + "• Нажмите «Ход дублями», чтобы сыграть от 2 до 6 дублей на разных подходящих концах. Снимите отметки с тех, которые хотите оставить. В режиме «Чапана» отдельно отметьте ветки для закрытия.\n"
                 + "• Игра на выбывание (2, 3 или 4 игрока), спецправила «Козла» (0–0 и 6–6), закрытие ветки дублем (Чапана), скорость соперников до 5 сек и 3 стиля костяшек.\n\n"
                 + "Статистика матчей: Победы " + matchWins + " • Поражения " + matchLosses + "\n"
-                + "Разработчик: UMEDJON • Версия 1.5.2";
+                + "Разработчик: UMEDJON • Версия 1.6.0";
 
         new AlertDialog.Builder(this)
                 .setTitle("Правила и о приложении")
@@ -1038,9 +1044,9 @@ public class MainActivity extends Activity {
         for (int p = 0; p < engine.getPlayerCount(); p++) {
             if (p > 0) sc.append(" • ");
             if (engine.isEliminated(p)) {
-                sc.append(engine.getPlayerShortName(p)).append(" ✕");
+                sc.append(engine.getPlayerName(p)).append(" ✕");
             } else {
-                sc.append(engine.getPlayerShortName(p)).append(" ")
+                sc.append(engine.getPlayerName(p)).append(" ")
                         .append(engine.getPenaltyScore(p))
                         .append("(").append(engine.getHandCount(p)).append(")");
             }
@@ -1049,6 +1055,7 @@ public class MainActivity extends Activity {
             sc.append(" • Базар: ").append(engine.getBoneyardCount());
         }
         tvScoreSummary.setText(sc.toString());
+        tvScoreSummary.setContentDescription(engine.describeScores());
 
         if (engine.isTableEmpty()) {
             tvEndsBanner.setText("Стол пуст — положите первую костяшку");
@@ -1259,26 +1266,11 @@ public class MainActivity extends Activity {
         boolean hasMove = engine.hasPlayableTile(DominoEngine.PLAYER_HUMAN);
         int boneyardCount = engine.getBoneyardCount();
 
-        if (myTurn) {
-            List<DominoEngine.DoubleCombo> combos = engine.getAllDoubleCombos(DominoEngine.PLAYER_HUMAN);
-            if (!combos.isEmpty()) {
-                btnDoubleCombo.setVisibility(View.VISIBLE);
-                if (combos.size() == 1) {
-                    DominoEngine.DoubleCombo c = combos.get(0);
-                    String txt = "Двойной ход: " + c.tile1.a + "–" + c.tile1.b
-                            + " + " + c.tile2.a + "–" + c.tile2.b;
-                    btnDoubleCombo.setText(txt);
-                    btnDoubleCombo.setContentDescription("Двойной ход двумя дублями сразу: "
-                            + c.tile1.toSpokenName() + " и " + c.tile2.toSpokenName() + ".");
-                } else {
-                    btnDoubleCombo.setText("Двойной ход дублями (" + combos.size() + " вар.)");
-                    btnDoubleCombo.setContentDescription("Доступен двойной ход дублями, вариантов: " + combos.size() + ".");
-                }
-            } else {
-                btnDoubleCombo.setVisibility(View.GONE);
-            }
-        } else {
-            btnDoubleCombo.setVisibility(View.GONE);
+        int doubleCount = myTurn ? engine.playableDoubles(DominoEngine.PLAYER_HUMAN).size() : 0;
+        btnDoubleCombo.setVisibility(doubleCount >= 2 ? View.VISIBLE : View.GONE);
+        if (doubleCount >= 2) {
+            btnDoubleCombo.setText("Ход дублями • доступно: " + doubleCount);
+            btnDoubleCombo.setContentDescription("Ход дублями. Подходит дублей: " + doubleCount + ".");
         }
 
         if (!myTurn) {
